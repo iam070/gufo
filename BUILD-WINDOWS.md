@@ -134,6 +134,9 @@ tools\windows\vs-env.cmd cmake --preset windows-release
 tools\windows\vs-env.cmd cmake --build --preset windows-release
 ```
 
+The toolchain detection and clang-cl HIP compile-rule details are in
+[docs/internal/windows-hip-toolchain.md](docs/internal/windows-hip-toolchain.md).
+
 `vs-env.cmd` finds Visual Studio with `vswhere`, loads the x64 environment and
 runs its arguments. From another `.bat` file, invoke it with `call`, or the
 calling script stops after it. The first configure builds the dependencies
