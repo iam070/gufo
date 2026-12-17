@@ -450,8 +450,11 @@ CreateHipComponentCacheResources(std::unique_ptr<cache::Adapter> adapter,
   };
   result->await_capture = [backing] { backing->pool->WaitWhileGrowingAhead(); };
   result->can_capture = [backing](auto payloads) {
+    const bool may_grow =
+        !backing->growth_limit || backing->growth_limit() == nullptr;
     return backing->pool->CanFit(
-        payloads, backing->shared_bytes.load(std::memory_order_relaxed));
+        payloads, backing->shared_bytes.load(std::memory_order_relaxed),
+        may_grow);
   };
   result->owner = backing;
   result->stream = [backing]() -> std::unique_ptr<cache::Stream> {

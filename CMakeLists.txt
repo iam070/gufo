@@ -243,10 +243,11 @@ if (ENGINE_ENABLE_HIP)
       string(REPLACE "/Fd<TARGET_COMPILE_PDB>" "/Fd${CMAKE_BINARY_DIR}/<TARGET_COMPILE_PDB>"
         CMAKE_HIP_COMPILE_OBJECT "${CMAKE_HIP_COMPILE_OBJECT}")
     endif()
-    # clang-cl treats .hip as C++ (-TP) in this CMake's default HIP rule, so
-    # the device pass never runs and HIP language builtins are undeclared.
-    # Let clang-cl dispatch the extension; a leading "-x hip" is also fine.
-    string(REPLACE "-TP " "" CMAKE_HIP_COMPILE_OBJECT
+    # CMake's clang-cl HIP rule forces C++ with -TP, so the device pass never
+    # runs and HIP language builtins are undeclared. Force HIP instead:
+    # clang-cl then compiles both .hip and .hip.cpp sources for the offload
+    # architecture.
+    string(REPLACE "-TP " "-x hip " CMAKE_HIP_COMPILE_OBJECT
       "${CMAKE_HIP_COMPILE_OBJECT}")
   endif()
   find_package(hip REQUIRED)

@@ -192,6 +192,10 @@ public:
   // slots allocate, retaining the charges already admitted for their metadata.
   // Reject increases or limits below current reservations/charges atomically.
   void ConstrainLimits(ResourceLimits);
+  // While serving: lower the RAM ceiling to `ram_bytes`, never below the bytes
+  // already charged or reserved, and lower the total ceiling with it. Returns
+  // true when the ceiling changed. Never raises a limit.
+  bool ReduceRamLimit(std::size_t ram_bytes);
   // Atomic end/start of a global reporting window. The returned snapshot keeps
   // the ending peaks; next-window peaks start at the current charges/pins.
   // Overlapping request-local attribution belongs to card 19, not this reset.
