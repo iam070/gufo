@@ -306,6 +306,7 @@ dependencies = [
  "gufo-eval",
  "gufo-extension-manager",
  "gufo-ffi",
+ "gufo-json",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@
 
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, Command};
+use gufo_json::{Numbers, Object, Value as JsonValue, dump};
 use std::ffi::OsString;
 
 /// How an option reads its value.
@@ -43,6 +44,27 @@ pub(crate) enum Kind {
     CustomInt,
 }
 
+/// The JSON name of a `Kind`.
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Flag => "flag",
+        Kind::ValueFlag => "value-flag",
+        Kind::Bytes => "bytes",
+        Kind::Unsigned => "unsigned",
+        Kind::Int => "int",
+        Kind::Unsigned32 => "unsigned32",
+        Kind::Int64 => "int64",
+        Kind::Custom => "custom",
+        Kind::Float => "float",
+        Kind::CustomInt => "custom-int",
+    }
+}
+
+/// Adds a member, ignoring the reservation failure that only OOM produces.
+fn put(object: &mut Object, key: &str, value: JsonValue) {
+    let _ = object.push(key.to_string(), value);
+}
+
 /// The check of `Kind::Custom` options: the option's index, its spelling and
 /// the value; the error is the message.
 pub(crate) type Custom<'a> = dyn FnMut(usize, &[u8], &[u8]) -> Result<(), Vec<u8>> + 'a;
@@ -65,6 +87,8 @@ struct Spec {
     description: Vec<u8>,
     group: Vec<u8>,
     kind: Kind,
+    /// Whether the command accepts the option more than once.
+    repeatable: bool,
 }
 
 impl Spec {
@@ -276,8 +300,17 @@ impl Parser {
             description: description.to_vec(),
             group: group.to_vec(),
             kind,
+            repeatable: false,
         });
         self.options.len() - 1
+    }
+
+    /// Marks option `index` as repeatable: the command accepts it more than
+    /// once, accumulating values, as its help text states.
+    pub fn set_repeatable(&mut self, index: usize) {
+        if let Some(option) = self.options.get_mut(index) {
+            option.repeatable = true;
+        }
     }
 
     /// Accepts positional arguments, named `name` in the help; without it
@@ -297,6 +330,78 @@ impl Parser {
             (!option.short.is_empty() && name == option.short)
                 || (!option.long.is_empty() && name == option.long)
         })
+    }
+
+    /// The option table as JSON, for `gufo options serve [MODALITY] --json`:
+    /// what the command accepts, machine-readably, without parsing help text.
+    pub fn dump_json(&self, command: &str, subcommands: &[(&str, &str)]) -> Vec<u8> {
+        let mut root = Object::new();
+        put(&mut root, "command", JsonValue::String(command.to_string()));
+        put(
+            &mut root,
+            "description",
+            JsonValue::String(String::from_utf8_lossy(&self.description).into_owned()),
+        );
+        let mut options = Vec::with_capacity(self.options.len());
+        for option in &self.options {
+            let mut item = Object::new();
+            put(
+                &mut item,
+                "short",
+                JsonValue::String(String::from_utf8_lossy(&option.short).into_owned()),
+            );
+            put(
+                &mut item,
+                "long",
+                JsonValue::String(String::from_utf8_lossy(&option.long).into_owned()),
+            );
+            put(
+                &mut item,
+                "hint",
+                JsonValue::String(String::from_utf8_lossy(&option.hint).into_owned()),
+            );
+            put(&mut item, "kind", JsonValue::String(kind_name(option.kind).to_string()));
+            put(
+                &mut item,
+                "group",
+                JsonValue::String(String::from_utf8_lossy(&option.group).into_owned()),
+            );
+            put(
+                &mut item,
+                "help",
+                JsonValue::String(String::from_utf8_lossy(&option.description).into_owned()),
+            );
+            put(&mut item, "repeatable", JsonValue::Bool(option.repeatable));
+            options.push(JsonValue::Object(item));
+        }
+        put(&mut root, "options", JsonValue::Array(options));
+        let positionals = match &self.positionals {
+            Some((name, description)) => {
+                let mut item = Object::new();
+                put(
+                    &mut item,
+                    "name",
+                    JsonValue::String(String::from_utf8_lossy(name).into_owned()),
+                );
+                put(
+                    &mut item,
+                    "help",
+                    JsonValue::String(String::from_utf8_lossy(description).into_owned()),
+                );
+                JsonValue::Object(item)
+            }
+            None => JsonValue::Null,
+        };
+        put(&mut root, "positionals", positionals);
+        let mut subs = Vec::with_capacity(subcommands.len());
+        for (name, description) in subcommands {
+            let mut item = Object::new();
+            put(&mut item, "name", JsonValue::String((*name).to_string()));
+            put(&mut item, "help", JsonValue::String((*description).to_string()));
+            subs.push(JsonValue::Object(item));
+        }
+        put(&mut root, "subcommands", JsonValue::Array(subs));
+        dump(&JsonValue::Object(root), Numbers::Canonical).unwrap_or_default().into_bytes()
     }
 
     /// The clap command: every option, `-h, --help` and the positionals.

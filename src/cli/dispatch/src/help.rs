@@ -20,6 +20,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("diagnose", "Inspect system hardware, memory, and drivers"),
     ("extension", "Install, list, rebuild and remove extension modules"),
     ("model", "Download, list, update and remove model weights"),
+    ("options", "Print a command's option table as JSON"),
     ("help", "Print help for a specific command"),
 ];
 

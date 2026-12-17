@@ -6,6 +6,7 @@
 #include "config.hpp"
 #include "loader.hpp"
 #include "probe.hpp"
+#include "source.hpp"
 
 namespace gufo::models::qwen3_tts {
 
@@ -39,5 +40,14 @@ void qwen3_tts_register(gufo::ext::Registry& registry) {
       .probe = &ProbeQwen3Tts,
       .resolve = &ResolveQwen3TtsArtifacts,
       .create = nullptr,
+  });
+  // The variants the registry does not pin install by their repository.
+  registry.AddModelSource({
+      .owner = std::string(source::kOwner),
+      .provider = "qwen3-tts",
+      .resolve =
+          [](std::string_view repo, const gufo::ext::ModelSourceHub& hub) {
+            return source::Resolve(repo, hub);
+          },
   });
 }

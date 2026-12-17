@@ -328,14 +328,16 @@ impl ServedNames {
 }
 
 pub(crate) fn add_served_model_names(parser: &mut Parser) -> usize {
-    parser.add(
+    let index = parser.add(
         b"",
         b"--served-model-name",
         b"NAME",
         b"Public API model ID (repeatable; the first is primary)",
         b"Model",
         Kind::Custom,
-    )
+    );
+    parser.set_repeatable(index);
+    index
 }
 
 /// The provider-option command and capability of each modality, as its
@@ -386,6 +388,81 @@ fn modality_help<C: Command>(host: &impl Host, topic: &[u8], sessions: bool) -> 
     text
 }
 
+/// One modality's option table as JSON, provider options included.
+fn modality_json<C: Command>(host: &impl Host, topic: &[u8], sessions: bool) -> Vec<u8> {
+    let mut options = C::new(topic);
+    add_server_options(options.parser(), sessions);
+    let registry = host.open_registry();
+    let declared = host.provider_options(&registry, &provider_command(topic));
+    ProviderOptions::register(options.parser(), &declared);
+    let command = format!("serve {}", String::from_utf8_lossy(topic));
+    let text = options.parser().dump_json(&command, &[]);
+    host.close_registry(registry);
+    text
+}
+
+/// `gufo options serve [MODALITY] --json`: one serve command's option table
+/// as JSON, for tools that must not parse help text. Provider options appear
+/// under the "Provider options" group, exactly as in the help.
+pub(crate) fn run_options(host: &impl Host, args: &[&[u8]]) -> i32 {
+    const USAGE: &[u8] = b"usage: gufo options serve [MODALITY] --json\n";
+    let mut json = false;
+    let mut serve = false;
+    let mut topic: Option<&[u8]> = None;
+    for arg in args {
+        if matches!(*arg, b"--json") {
+            json = true;
+        } else if matches!(*arg, b"serve") {
+            serve = true;
+        } else if matches!(*arg, b"--help" | b"-h" | b"help") {
+            print(USAGE);
+            return 0;
+        } else if arg.starts_with(b"-") {
+            error(&[b"Error: unknown option '", arg, b"'\n"]);
+            print(USAGE);
+            return 2;
+        } else if !serve {
+            error(&[b"Error: unknown command '", arg, b"' - only 'serve' has an options dump\n"]);
+            return 2;
+        } else if topic.is_some() {
+            error(&[b"Error: too many arguments\n"]);
+            return 2;
+        } else {
+            topic = Some(arg);
+        }
+    }
+    if !serve {
+        error(&[b"Error: missing command\n"]);
+        print(USAGE);
+        return 2;
+    }
+    if !json {
+        error(&[b"Error: the only output format is --json\n"]);
+        return 2;
+    }
+    let text = match topic {
+        None => overview_parser().dump_json("serve", MODALITY_HELP),
+        Some(topic) => match topic {
+            b"llm" => modality_json::<text::Options>(host, topic, true),
+            b"video" => modality_json::<video::Options>(host, topic, true),
+            b"tts" | b"asr" => modality_json::<speech::Options>(host, topic, false),
+            b"image" => modality_json::<image::Options>(host, topic, false),
+            b"embedding" => modality_json::<embedding::Options>(host, topic, false),
+            b"decision" => modality_json::<decision::Options>(host, topic, false),
+            b"rerank" => modality_json::<rerank::Options>(host, topic, false),
+            b"audio-generation" | b"frame-postprocess" | b"object-generation" => {
+                modality_json::<media::Options>(host, topic, false)
+            }
+            other => {
+                error(&[b"Error: unknown serve command '", other, b"'\n"]);
+                return 2;
+            }
+        },
+    };
+    print(&text);
+    0
+}
+
 /// The modalities, for the overview: name and description.
 const MODALITY_HELP: &[(&str, &str)] = &[
     ("llm", "Serve text LLM endpoints (/v1/chat/completions, /v1/completions) [default]"),
@@ -401,14 +478,19 @@ const MODALITY_HELP: &[(&str, &str)] = &[
     ("object-generation", "Serve 3D object generation (experimental: /v1/3d/generations)"),
 ];
 
-/// `gufo serve --help`: the server options and the modalities.
-fn overview() -> Vec<u8> {
+/// The `gufo serve` overview parser: the shared server options only.
+fn overview_parser() -> Parser {
     let mut parser = Parser::new(
         b"gufo serve",
         b"Start the OpenAI-compatible HTTP server for a specific model modality.",
     );
     add_server_options(&mut parser, true);
-    parser.help_with(MODALITY_HELP)
+    parser
+}
+
+/// `gufo serve --help`: the server options and the modalities.
+fn overview() -> Vec<u8> {
+    overview_parser().help_with(MODALITY_HELP)
 }
 
 /// Runs `gufo serve` with the arguments after its name.

@@ -587,6 +587,7 @@ or 0400)",
             ),
         };
         let lora = LoraOptions::register(&mut add);
+        parser.set_repeatable(names);
         Self {
             parser,
             model,

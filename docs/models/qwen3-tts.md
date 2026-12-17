@@ -15,10 +15,17 @@ Download the variant you need; Gufo detects which one it is.
 
 The 0.6B, 25Hz and GGUF checkpoints aren't supported.
 
+Base is in the registry; the other two install from their Hugging Face
+repositories, at the default branch revision:
+
 ```sh
-hf download Qwen/Qwen3-TTS-12Hz-1.7B-Base \
-  --local-dir models/Qwen3-TTS-12Hz-1.7B-Base
+gufo model install qwen3-tts
+gufo model install Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+gufo model install Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 ```
+
+`hf download <repository> --local-dir <directory>` fetches any variant the
+same way.
 
 ## Run
 

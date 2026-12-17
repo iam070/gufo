@@ -20,9 +20,23 @@ you'll reach for most; `gufo <command> --help` lists every option.
 | `gufo diagnose` | Checks drivers, permissions and memory; see [troubleshooting](troubleshooting.md). |
 | `gufo extension` | Builds and manages [extension modules](extensions.md#modules). |
 | `gufo model` | Downloads and manages the [model weights](install.md#model-files) extensions offer. |
+| `gufo options` | Prints a command's option table as JSON, for tools and scripts. |
 
 Every command accepts `--help` and `--version`. Unknown options and invalid
 combinations are errors, never silently ignored.
+
+`gufo options` prints a command's option table as JSON, so tools and scripts
+read what Gufo accepts without parsing help text. Only `serve` has a table
+today, and `--json` is required:
+
+```sh
+gufo options serve tts --json
+```
+
+Each entry carries the option's spellings, value type, help text, group and
+whether it repeats. Options a model contributes through its extension are
+grouped under `Provider options`. `gufo options serve --json` dumps the
+shared server options and lists every modality as a subcommand.
 
 ## Serving
 
