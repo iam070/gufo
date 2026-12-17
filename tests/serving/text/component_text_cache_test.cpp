@@ -6593,12 +6593,25 @@ void RamRefusalNamesRamOrDiskStep() {
       lease->Invalidate();
     });
     assert(reason && std::string_view(reason) == "byte_capacity");
+    // The refused growth gate (host_reserve) puts the fake backing's
+    // uncommitted 4096 bytes out of reach: the budget drops by that part
+    // before the capture, and the refusal reports the honest budget.
+    constexpr std::size_t kEffectiveBudget = kRam - (8192 - 4096);
+    const auto reduced = LogLines(log, "event=ram_budget_reduced");
+    assert(reduced.size() == 1);
+    assert(reduced[0].find(
+               "event=ram_budget_reduced reason=host_reserve "
+               "budget_before_bytes=" + std::to_string(kRam) +
+               " budget_after_bytes=" + std::to_string(kEffectiveBudget) +
+               " backing_committed_bytes=4096 "
+               "backing_capacity_bytes=8192") != std::string::npos);
     const auto refused = LogLines(log, "event=capture_refused");
     assert(refused.size() == 1);
     assert(
         refused[0].find(
             "event=capture_refused reason=byte_capacity tokens=72 bytes=" +
-            std::to_string(bytes) + " budget_bytes=" + std::to_string(kRam) +
+            std::to_string(bytes) + " budget_bytes=" +
+            std::to_string(kEffectiveBudget) +
             (disk_on ? " site=disk_step requested_bytes=0"
                      : " site=ram requested_bytes=" + std::to_string(bytes)) +
             " ledger_ram_bytes=") != std::string::npos);

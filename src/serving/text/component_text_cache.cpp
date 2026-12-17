@@ -701,10 +701,13 @@ struct ComponentTextCache::Impl {
   std::size_t disk_metadata_allowance{SIZE_MAX};
   // The cache's own RAM budget. The ledger limit adds what the slots pinned.
   // Zero when the RAM cache is off.
-  std::size_t budget{};
+  std::atomic<std::size_t> budget{};
   // RAM backing committed only to copy captures on their way to disk.
   std::size_t disk_backing{};
   bool ram_enabled{true};
+  // The budget was already lowered to the backing a refused growth gate can
+  // reach; capped once so repeated captures do not ratchet it further.
+  bool budget_capped{};
   // A host-pressure episode was logged; cleared when the shortfall ends.
   bool host_pressure_reported{};  // Packed: sizeof(Impl) is charged.
   // This cache's own share of the state pages it may hold (see budget).
@@ -762,7 +765,7 @@ struct ComponentTextCache::Impl {
             std::to_string(cached) +
             " available_bytes=" + std::to_string(available) +
             " headroom_bytes=" + std::to_string(claim.headroom_bytes) +
-            " prompt_cache_budget_bytes=" + std::to_string(budget) +
+            " prompt_cache_budget_bytes=" + std::to_string(budget.load()) +
             " prompt_cache_committed_bytes=" + std::to_string(committed) +
             " prompt_cache_pending_bytes=" + std::to_string(pending) +
             " grant_bytes=" + std::to_string(grant));
@@ -1010,7 +1013,7 @@ struct ComponentTextCache::Impl {
     if (options) {
       const auto* testing = disk_metadata_testing;
       disk_metadata_allowance = testing ? testing->allowance_bytes
-                                        : cache::DiskMetadataAllowance(budget);
+                                        : cache::DiskMetadataAllowance(budget.load());
       catalog = std::make_unique<cache::DiskCatalog>(
           ledger, *disk, index, options->capacity_bytes,
           disk_metadata_allowance, &*recovered_tokens,
@@ -1325,7 +1328,7 @@ struct ComponentTextCache::Impl {
         "cache",
         "schema=component-cache-v1 event=configured sessions=" +
             std::to_string(count) + " snapshot_entries=128 capacity_bytes=" +
-            std::to_string(budget) + " staging_capacity_bytes=" +
+            std::to_string(budget.load()) + " staging_capacity_bytes=" +
             std::to_string(ledger.Limits().staging_bytes) +
             " automatic_bytes=" + std::to_string(automatic_bytes) +
             " max_bytes=" + std::to_string(max_bytes) +
@@ -1652,6 +1655,49 @@ struct ComponentTextCache::Impl {
     }
   }
   enum class Reclaim { kFreed, kNothing, kPendingFull };
+  // A backing whose growth gate refuses segments (device heap reserve, host
+  // reserve, or its own share) can never reach the uncommitted part of its
+  // payload capacity. Lower the RAM budget by that unreachable part so the
+  // ledger, retention and the refusal log all see the capacity the pool can
+  // really hold: retention then evicts by rank under honest pressure instead
+  // of letting allocations fail beneath a budget that cannot be spent. One
+  // way: the budget does not rise again before a restart.
+  void CapBudgetToBacking() {
+    if (!resources->backing_limit ||
+        !resources->backing_capacity_bytes ||
+        !resources->committed_backing_bytes)
+      return;
+    const char* limit = resources->backing_limit();
+    if (!limit)
+      return;
+    const auto capacity = resources->backing_capacity_bytes();
+    const auto committed = resources->committed_backing_bytes();
+    if (capacity <= committed)
+      return;
+    const auto unreachable = capacity - committed;
+    std::size_t before = 0, after = 0;
+    {
+      const std::lock_guard lock(mutex);
+      if (budget_capped)
+        return;
+      const auto current = budget.load();
+      if (unreachable >= current)
+        return;
+      if (!ledger.ReduceRamLimit(current - unreachable))
+        return;
+      budget_capped = true;
+      before = current;
+      after = budget = ledger.Limits().ram_bytes;
+    }
+    Logger::Info(
+        "cache",
+        "schema=component-cache-v1 event=ram_budget_reduced reason=" +
+            std::string(limit) + " budget_before_bytes=" +
+            std::to_string(before) + " budget_after_bytes=" +
+            std::to_string(after) + " backing_committed_bytes=" +
+            std::to_string(committed) + " backing_capacity_bytes=" +
+            std::to_string(capacity));
+  }
   // Frees what a capture needs: discards unused frontier writes, then
   // removes one RAM record `retain` may evict. For a disk capture's write
   // (`disk_write`), it evicts nothing while every pending-write slot is
@@ -1702,14 +1748,16 @@ struct ComponentTextCache::Impl {
     const std::size_t context = runner->Descriptor().max_context;
     if (!per_token || !context)
       return;
-    const auto covered = budget > fixed ? (budget - fixed) / per_token : 0;
+    const auto limit_bytes = budget.load();
+    const auto covered =
+        limit_bytes > fixed ? (limit_bytes - fixed) / per_token : 0;
     if (covered >= context)
       return;
     Logger::Warn(
         "cache",
         "schema=component-cache-v1 event=ram_budget_below_context "
         "option=--cache-ram-bytes budget_bytes=" +
-            std::to_string(budget) +
+            std::to_string(budget.load()) +
             " covered_tokens=" + std::to_string(covered) +
             " context_tokens=" + std::to_string(context) +
             " bytes_per_token=" + std::to_string(per_token) +
@@ -2325,7 +2373,7 @@ ComponentTextCache::Lease::Impl::CaptureDurable() {
       // from the disk-only backing. A failed log must not replace the refusal.
       try {
         const auto backing =
-            cache->ram_enabled ? cache->budget : cache->disk_backing;
+            cache->ram_enabled ? cache->budget.load() : cache->disk_backing;
         Logger::Info(
             "cache",
             "schema=component-cache-v1 event=staging_exhausted tokens=" +
@@ -2462,7 +2510,7 @@ std::size_t ComponentTextCache::capacity() const noexcept {
   return impl_->entries.size();
 }
 std::size_t ComponentTextCache::ram_budget() const noexcept {
-  return impl_->budget;
+  return impl_->budget.load();
 }
 
 std::unique_ptr<ComponentTextCache::Lease> ComponentTextCache::Acquire(
@@ -3538,7 +3586,8 @@ bool ComponentTextCache::Lease::TryReserveSnapshot(
   if (!impl_->cache->ram_enabled && (!impl_->cache->queue || ram_only))
     return false;
   if (!boundary || boundary > impl_->prompt.size() ||
-      (bytes > impl_->cache->budget && (!impl_->cache->queue || ram_only)))
+      (bytes > impl_->cache->budget.load() &&
+       (!impl_->cache->queue || ram_only)))
     return false;
   if (tokens.empty())
     tokens = std::span<const cache::Token>(impl_->prompt).first(boundary);
@@ -3597,6 +3646,7 @@ std::optional<std::size_t> ComponentTextCache::Lease::CaptureBytes(
 std::unique_ptr<ContinuationSnapshot> ComponentTextCache::Lease::Capture() {
   auto& request = *impl_;
   auto& cache = *request.cache;
+  cache.CapBudgetToBacking();
   // After this capture, a restored history shares its chunks like any other.
   struct Settle {
     Impl& request;
@@ -3620,7 +3670,7 @@ std::unique_ptr<ContinuationSnapshot> ComponentTextCache::Lease::Capture() {
               reason +
               " tokens=" + std::to_string(request.capture_tokens.size()) +
               " bytes=" + std::to_string(bytes) + " budget_bytes=" +
-              std::to_string(cache.budget) + " site=" + site +
+              std::to_string(cache.budget.load()) + " site=" + site +
               " requested_bytes=" + std::to_string(requested) +
               " ledger_ram_bytes=" +
               std::to_string(cache.ledger.Snapshot().ram_bytes) +
@@ -3635,7 +3685,7 @@ std::unique_ptr<ContinuationSnapshot> ComponentTextCache::Lease::Capture() {
         std::string("schema=component-cache-v1 event=capture_failed reason=") +
             error.what());
   };
-  if (!cache.ram_enabled || bytes > cache.budget) {
+  if (!cache.ram_enabled || bytes > cache.budget.load()) {
     const auto reason = cache.ram_enabled ? "over_budget" : "ram_off";
     try {
       return request.CaptureDurable();
@@ -3725,6 +3775,12 @@ std::unique_ptr<ContinuationSnapshot> ComponentTextCache::Lease::Capture() {
                   with_headroom.insert(with_headroom.end(), payloads.begin(),
                                        payloads.end());
                   if (!cache.resources->can_capture(with_headroom)) {
+                    // A refused growth gate (device heap reserve) means no
+                    // eviction can make the backing grow; the frontier stays
+                    // live in its session anyway, so keep retained records.
+                    if (cache.resources->backing_limit &&
+                        cache.resources->backing_limit())
+                      throw FrontierHeadroomRefused();
                     if (reclaim())
                       continue;
                     throw FrontierHeadroomRefused();
@@ -3823,7 +3879,14 @@ std::unique_ptr<ContinuationSnapshot> ComponentTextCache::Lease::Capture() {
     } catch (const FrontierHeadroomRefused&) {
       // Do not bypass the foreground reserve through optional disk staging.
       // The live frontier remains usable until its eventual reassignment.
-      Logger::Info("cache", "event=frontier_capture_refused reason=headroom");
+      try {
+        Logger::Info("cache",
+                     "event=frontier_capture_refused reason=headroom" +
+                         BackingFields(*cache.resources) +
+                         " ledger_ram_bytes=" +
+                         std::to_string(cache.ledger.Snapshot().ram_bytes));
+      } catch (...) {
+      }
       return {};
     } catch (const cache::ResourceExhausted&) {
       if (!reclaim()) {
@@ -4146,7 +4209,7 @@ ComponentTextCache::Lease::PlannedCaptures(
        true,
        false,
        {},
-       cache::GridLimit(impl_->cache->budget, private_bytes),
+       cache::GridLimit(impl_->cache->budget.load(), private_bytes),
        branches});
   std::vector<PlannedCapture> captures;
   for (const auto& capture : plan)

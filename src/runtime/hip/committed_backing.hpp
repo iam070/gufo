@@ -144,9 +144,13 @@ public:
   // uncommitted capacity. Does not allocate or change the search cursor.
   // Fragmentation, growth limits and races still need TryAcquire's checks.
   // `held_bytes` is budget that payloads outside the pool hold (rows that
-  // share session pages): the pool cannot grow into it.
+  // share session pages): the pool cannot grow into it. `may_grow` is false
+  // while the growth gate refuses segments (device heap reserve, host
+  // reserve): uncommitted capacity is then out of reach, and only free
+  // committed blocks count.
   [[nodiscard]] bool CanFit(std::span<const cache::PayloadRequest>,
-                            std::size_t held_bytes = 0) const;
+                            std::size_t held_bytes = 0,
+                            bool may_grow = true) const;
   // Prepares free backing on a background thread so a later TryAcquire finds
   // it ready. Reserve bytes are independent of the physical segment size;
   // zero does nothing and oversized reserves are bounded by capacity.

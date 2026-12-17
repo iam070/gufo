@@ -198,6 +198,23 @@ void ResourceLedger::ConstrainLimits(ResourceLimits limits) {
     throw ResourceExhausted();
   state_->limits = limits;
 }
+bool ResourceLedger::ReduceRamLimit(std::size_t ram_bytes) {
+  const detail::Lock lock(*state_, LedgerStep::kReserve);
+  auto& limits = state_->limits;
+  const auto& s = state_->snapshot;
+  const auto target =
+      std::min(limits.ram_bytes, std::max(ram_bytes, s.ram_bytes));
+  if (target == limits.ram_bytes)
+    return false;
+  limits.ram_bytes = target;
+  const auto staged =
+      limits.staging_bytes >
+              std::numeric_limits<std::size_t>::max() - target
+          ? std::numeric_limits<std::size_t>::max()
+          : target + limits.staging_bytes;
+  limits.total_bytes = std::min(limits.total_bytes, staged);
+  return true;
+}
 ResourceReservation::ResourceReservation(
     std::shared_ptr<detail::ChargeToken> token)
     : token_(std::move(token)) {}

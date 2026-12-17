@@ -597,7 +597,7 @@ CommittedBackingPool::CommittedBackingPool(cache::ResourceLedger& ledger,
 }
 bool CommittedBackingPool::CanFit(
     std::span<const cache::PayloadRequest> payloads,
-    std::size_t held_bytes) const {
+    std::size_t held_bytes, bool may_grow) const {
   std::size_t needed = 0;
   for (const auto& payload : payloads) {
     const auto blocks =
@@ -609,8 +609,13 @@ bool CommittedBackingPool::CanFit(
   }
   // Read the committed frontier first. Concurrent growth can then only
   // overestimate available space, leaving final admission to TryAcquire.
+  // A refused growth gate makes the uncommitted part unreachable: a test
+  // must then rely on free committed blocks alone, so the capture fails
+  // before evicting records whose room the pool can never use.
   const auto growable =
-      state_->capacity - state_->committed.load(std::memory_order_acquire);
+      may_grow ? state_->capacity -
+                     state_->committed.load(std::memory_order_acquire)
+               : std::size_t{0};
   // Payloads kept outside the pool hold budget the pool cannot grow into.
   const auto held = held_bytes ? 1 + (held_bytes - 1) / state_->block_bytes : 0;
   const auto uncommitted = growable - std::min(growable, held);
