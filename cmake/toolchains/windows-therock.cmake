@@ -17,6 +17,13 @@ endforeach()
 if (NOT GUFO_CLANG_CL)
   message(FATAL_ERROR "No clang-cl.exe under HIP_PATH=${GUFO_HIP_ROOT}")
 endif()
+# HIP try-compiles are HIP-only scratch projects that cannot be detected
+# by CMake 4.x MSVC-front-end rules (no C/CXX front-end, no runtime libraries),
+# so the toolchain names the toolset explicitly and skips the ABI check, which
+# the pinned SDK satisfies.
+set(MSVC_VERSION "1930")
+set(CMAKE_HIP_COMPILER_FORCED TRUE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "")
 set(CMAKE_C_COMPILER "${GUFO_CLANG_CL}")
 set(CMAKE_CXX_COMPILER "${GUFO_CLANG_CL}")
 set(CMAKE_HIP_COMPILER "${GUFO_CLANG_CL}")

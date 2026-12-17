@@ -113,6 +113,8 @@ name (repeatable)",
             b"Model",
             Kind::Custom,
         );
+        parser.set_repeatable(lora);
+        parser.set_repeatable(lora_default);
         let steps_default = parser.add(
             b"",
             b"--steps-default",

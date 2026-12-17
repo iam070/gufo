@@ -158,6 +158,9 @@ to a .txt sidecar beside the WAV (repeatable)",
                 b"Model",
                 Kind::Custom,
             ));
+            for index in [voice, voice_language, voice_text].into_iter().flatten() {
+                parser.set_repeatable(index);
+            }
         }
         Self { parser, tts, model, mmproj, context, names, voice, voice_language, voice_text }
     }

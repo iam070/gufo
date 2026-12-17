@@ -131,3 +131,23 @@ fn help_lists_groups_in_order() {
     assert!(help.contains("  -m, --model <PATH>"));
     assert!(help.contains("  -h, --help"));
 }
+
+#[test]
+fn repeatable_marks_and_json_dump() {
+    let mut parser = Parser::new(b"gufo serve tts", b"Serve speech.");
+    parser.add(b"-m", b"--model", b"PATH", b"Model (required)", b"Model", Kind::Bytes);
+    let voice =
+        parser.add(b"", b"--voice", b"NAME=PATH", b"Register \"a\" voice", b"Model", Kind::Custom);
+    parser.add(b"", b"--npu", b"BOOL", b"NPU synthesis", b"Provider options", Kind::ValueFlag);
+    parser.set_repeatable(voice);
+    let text = String::from_utf8(parser.dump_json("serve tts", &[("asr", "Serve ASR")])).unwrap();
+    assert!(text.starts_with(r#"{"command":"serve tts","#), "{text}");
+    assert!(text.contains(r#""long":"--voice""#), "{text}");
+    assert!(text.contains(r#""repeatable":true"#), "{text}");
+    assert!(text.contains(r#""repeatable":false"#), "{text}");
+    assert!(text.contains(r#""kind":"custom""#), "{text}");
+    assert!(text.contains(r#""kind":"value-flag""#), "{text}");
+    assert!(text.contains(r#""group":"Provider options""#), "{text}");
+    assert!(text.contains(r#""name":"asr""#), "{text}");
+    assert!(text.contains(r#"Register \"a\" voice"#), "{text}");
+}

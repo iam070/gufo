@@ -243,6 +243,11 @@ if (ENGINE_ENABLE_HIP)
       string(REPLACE "/Fd<TARGET_COMPILE_PDB>" "/Fd${CMAKE_BINARY_DIR}/<TARGET_COMPILE_PDB>"
         CMAKE_HIP_COMPILE_OBJECT "${CMAKE_HIP_COMPILE_OBJECT}")
     endif()
+    # clang-cl treats .hip as C++ (-TP) in this CMake's default HIP rule, so
+    # the device pass never runs and HIP language builtins are undeclared.
+    # Let clang-cl dispatch the extension; a leading "-x hip" is also fine.
+    string(REPLACE "-TP " "" CMAKE_HIP_COMPILE_OBJECT
+      "${CMAKE_HIP_COMPILE_OBJECT}")
   endif()
   find_package(hip REQUIRED)
   find_package(hipblas REQUIRED)
@@ -932,6 +937,18 @@ function(gufo_loom_register_tests)
     LABELS "cpu;models;loom")
 endfunction()
 
+function(gufo_qwen3_tts_register_tests)
+  if (NOT TARGET gufo_qwen3_tts)
+    return()
+  endif()
+  add_executable(qwen3_tts_source_test
+    ${PROJECT_SOURCE_DIR}/src/models/qwen3_tts/tests/source_test.cpp)
+  target_link_libraries(qwen3_tts_source_test PRIVATE gufo_qwen3_tts)
+  add_test(NAME qwen3_tts_source_test COMMAND qwen3_tts_source_test)
+  set_tests_properties(qwen3_tts_source_test PROPERTIES
+    LABELS "cpu;models;qwen3-tts;source")
+endfunction()
+
 function(gufo_qwen3_asr_register_tests)
   if (NOT TARGET gufo_qwen3_asr)
     return()
@@ -1092,6 +1109,7 @@ endfunction()
 
   gufo_loom_register_tests()
   gufo_qwen3_asr_register_tests()
+  gufo_qwen3_tts_register_tests()
   gufo_qwen_image_21_register_tests()
 
   add_subdirectory(tests/models/embedding_gemma2)

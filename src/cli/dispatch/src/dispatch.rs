@@ -23,6 +23,7 @@ enum RustCommand {
     Bench,
     Probe,
     Diagnose,
+    Options,
 }
 
 /// The host's extension registry (`GufoCliRegistry`), open until
@@ -106,6 +107,7 @@ const RUST_COMMANDS: &[(&[u8], RustCommand)] = &[
     (b"bench", RustCommand::Bench),
     (b"probe", RustCommand::Probe),
     (b"diagnose", RustCommand::Diagnose),
+    (b"options", RustCommand::Options),
 ];
 
 fn run_rust(command: RustCommand, args: &[&[u8]], host: &impl Host) -> i32 {
@@ -120,6 +122,7 @@ fn run_rust(command: RustCommand, args: &[&[u8]], host: &impl Host) -> i32 {
         RustCommand::Bench => bench::run(host, args),
         RustCommand::Probe => probe::run(host, args),
         RustCommand::Diagnose => diagnose::run(host, args),
+        RustCommand::Options => serve::run_options(host, args),
     }
 }
 
